@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>【電子黒板用】物品在庫・品切れ状況ダッシュボード（自動スクロール版）</title>
+    <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --danger-color: #dc3545;
+            --success-color: #28a745;
+            --bg-color: #1a202c; /* 高コントラスト黒背景 */
+            --card-bg: #2d3748;
+            --text-main: #ffffff;
+        }
+        body {
+            font-family: 'Zen Maru Gothic', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            margin: 0;
+            padding: 15px;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            box-sizing: border-box;
+            overflow: hidden; /* 画面全体のスクロールは禁止 */
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #4a5568;
+            padding: 10px 30px;
+            border-radius: 16px;
+            margin-bottom: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+        h1 { margin: 0; font-size: 1.8em; letter-spacing: 1px; }
+        
+        /* 手動追加の消耗品お知らせバー */
+        #custom-soldout-bar {
+            display: none;
+            background: #fff5f5;
+            color: #b7791f;
+            padding: 12px;
+            border-radius: 14px;
+            margin-bottom: 12px;
+            font-size: 1.4em;
+            font-weight: bold;
+            border-left: 10px solid #ecc94b;
+            box-sizing: border-box;
+        }
+
+        .main-dashboard {
+            display: flex;
+            flex: 1;
+            gap: 15px;
+            min-height: 0; /* 縦幅の固定に必須 */
+        }
+        .board-column {
+            flex: 1;
+            background: var(--card-bg);
+            border-radius: 20px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            box-sizing: border-box;
+            min-height: 0;
+        }
+        .column-title {
+            font-size: 1.6em;
+            font-weight: bold;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 4px solid;
+        }
+
+        /* 👑 スクロールエリアの調整 */
+        .item-container {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr); /* 基本2列 */
+            gap: 10px;
+            overflow-y: hidden; /* スクロールバーを隠して自動で動かす */
+            flex: 1;
+            align-content: start;
+            scroll-behavior: smooth; /* 滑らかなスクロールを有効化 */
+        }
+        @media (min-width: 1400px) {
+            .item-container { grid-template-columns: repeat(3, 1fr); } /* 横幅が広い時は3列 */
+        }
+
+        .item-block {
+            padding: 15px;
+            border-radius: 12px;
+            font-size: 1.3em;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+        .out-style { background: #742a2a; color: #fed7d7; border-left: 6px solid var(--danger-color); }
+        .in-style { background: #234e52; color: #e6fffa; border-left: 6px solid var(--success-color); }
+        
+        .status-badge {
+            padding: 4px 10px;
+            border-radius: 8px;
+            font-size: 0.8em;
+        }
+        .badge-out { background: var(--danger-color); color: white; }
+        .badge-in { background: var(--success-color); color: white; }
+
+        .msg-empty {
+            grid-column: span 3;
+            text-align: center;
+            color: #a0aec0;
+            padding: 40px;
+            font-size: 1.3em;
+        }
+        footer {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px 10px 0 10px;
+            color: #a0aec0;
+            font-size: 1em;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div>📦 物品貸出・リアルタイム在庫情報（生徒会本部）</div>
+        <div id="live-clock" style="font-size: 1.6em; font-weight: bold; color: #ecc94b;">00:00:00</div>
+    </header>
+
+    <div id="custom-soldout-bar"></div>
+
+    <div class="main-dashboard">
+        <div class="board-column" style="border: 2px solid var(--danger-color);">
+            <div class="column-title" style="color: #feb2b2; border-bottom-color: var(--danger-color);">
+                ❌ 現在、在庫切れ（貸出不可）
+            </div>
+            <div id="box-out-of-stock" class="item-container">
+                <div class="msg-empty">データを読込中...</div>
+            </div>
+        </div>
+
+        <div class="board-column" style="border: 2px solid var(--success-color);">
+            <div class="column-title" style="color: #9ae6b4; border-bottom-color: var(--success-color);">
+                ⭕ 現在、貸出可能（残り数量）
+            </div>
+            <div id="box-in-stock" class="item-container">
+                <div class="msg-empty">データを読込中...</div>
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        <div id="sync-time">🔄 同期中...</div>
+        <div id="scroll-status">📜 オートスクロール有効</div>
+    </footer>
+
+<script>
+    // 【重要】受付用メインシステムと同じGASのWebアプリURLをここに貼り付けてください
+    const API_URL = "https://script.google.com/macros/s/AKfycbxlCn-V8fymykATO1KHMVEKiw_nzz1Wlo7QogClgj7Qb6JF83g4_CHOKj4qzKhQ1Puy/exec";
+
+    // スクロール速度・待機時間の設定
+    const SCROLL_SPEED = 1;      // 1回の移動量（ピクセル）
+    const SCROLL_INTERVAL = 40;  // 移動の間隔（ミリ秒）※数値を小さくすると速くなります
+    const HOLD_DELAY = 3000;     // 最上部・最下部に到達したときの停止時間（ミリ秒：3秒）
+
+    let scrollTimers = [];
+
+    async function refreshDashboard() {
+        // 新しいデータを読み込む前に、動いているスクロールタイマーを一度すべてクリアする
+        scrollTimers.forEach(t => clearInterval(t));
+        scrollTimers = [];
+
+        const outBox = document.getElementById('box-out-of-stock');
+        const inBox = document.getElementById('box-in-stock');
+        const syncTime = document.getElementById('sync-time');
+
+        // 1. 手動追加の消耗品情報の取得
+        const savedConfig = localStorage.getItem('council_system_config');
+        const customBar = document.getElementById('custom-soldout-bar');
+        if (savedConfig) {
+            try {
+                const config = JSON.parse(savedConfig);
+                if (config.customSoldOut && config.customSoldOut.trim() !== "") {
+                    const items = config.customSoldOut.split(',').map(s => `【${s.trim()}】`).join(' ');
+                    customBar.innerHTML = `⚠️ 消耗品・その他品切れ連絡： <span style="color:var(--danger-color)">${items}</span>`;
+                    customBar.style.display = 'block';
+                } else { customBar.style.display = 'none'; }
+            } catch(e) { customBar.style.display = 'none'; }
+        }
+
+        // 2. 在庫データの取得
+        try {
+            const res = await fetch(`${API_URL}?action=getItems`);
+            if (!res.ok) throw new Error();
+            const items = await res.json();
+
+            let htmlOut = "", htmlIn = "", countOut = 0, countIn = 0;
+
+            items.forEach(item => {
+                if (item.stock <= 0) {
+                    countOut++;
+                    htmlOut += `
+                        <div class="item-block out-style">
+                            <span>${item.name}</span>
+                            <span class="status-badge badge-out">貸出中</span>
+                        </div>`;
+                } else {
+                    countIn++;
+                    htmlIn += `
+                        <div class="item-block in-style">
+                            <span>${item.name}</span>
+                            <span class="status-badge badge-in">残り ${item.stock}</span>
+                        </div>`;
+                }
+            });
+
+            outBox.innerHTML = countOut > 0 ? htmlOut : `<div class="msg-empty" style="color:#9ae6b4;">🎉 在庫切れの物品はありません。</div>`;
+            inBox.innerHTML = countIn > 0 ? htmlIn : `<div class="msg-empty" style="color:#feb2b2;">⚠️ 現在、貸出できる物品がありません。</div>`;
+            
+            const d = new Date();
+            syncTime.innerText = `最終同期時刻: ${d.toLocaleTimeString()}`;
+
+            // 🛠️ データ反映後、少し時間を置いてから自動スクロールを開始
+            setTimeout(() => {
+                startAutoScroll(outBox);
+                startAutoScroll(inBox);
+            }, 1000);
+
+        } catch (e) {
+            syncTime.innerText = `⚠ 通信エラーが発生しました。再試行中...`;
+        }
+    }
+
+    // 📜 自動スクロールのコアシステム
+    function startAutoScroll(element) {
+        // 画面内に全品目が収まっている（スクロールの必要がない）場合は処理をスキップ
+        if (element.scrollHeight <= element.clientHeight) return;
+
+        let direction = 1; // 1: 下に進む, -1: 上に戻る
+        let isWaiting = false;
+
+        const timer = setInterval(() => {
+            if (isWaiting) return;
+
+            // 現在のスクロール位置を移動
+            element.scrollTop += SCROLL_SPEED * direction;
+
+            // 一番下まで到達したかチェック
+            if (direction === 1 && element.scrollTop + element.clientHeight >= element.scrollHeight - 1) {
+                isWaiting = true;
+                setTimeout(() => {
+                    direction = -1; // 反転して上に戻る
+                    isWaiting = false;
+                }, HOLD_DELAY);
+            }
+            // 一番上まで戻ってきたかチェック
+            else if (direction === -1 && element.scrollTop <= 0) {
+                isWaiting = true;
+                setTimeout(() => {
+                    direction = 1; // 反転して下に降りる
+                    isWaiting = false;
+                }, HOLD_DELAY);
+            }
+        }, SCROLL_INTERVAL);
+
+        // 管理用にタイマーを配列に保存
+        scrollTimers.push(timer);
+    }
+
+    // 時計の同期
+    setInterval(() => {
+        document.getElementById('live-clock').innerText = new Date().toLocaleTimeString();
+    }, 1000);
+
+    // 30秒に1回データ更新（スクロールを考慮して前回より少し間隔を伸ばしています）
+    refreshDashboard();
+    setInterval(refreshDashboard, 30000);
+
+    // 受付側の設定変更を検知して即時リフレッシュ
+    window.addEventListener('storage', (e) => {
+        if (e.key === 'council_system_config') refreshDashboard();
+    });
+</script>
+</body>
+</html>
